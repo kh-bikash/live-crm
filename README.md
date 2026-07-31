@@ -318,7 +318,7 @@ Background jobs page.
 
 ---
 
-### What you just covered
+### What I just covered
 
 | Demo requirement from the brief | Step |
 | --- | --- |
