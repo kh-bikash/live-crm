@@ -1,0 +1,40 @@
+# One-click deploy to Render (https://render.com) — Blueprint spec.
+# Creates a single web service that serves the API, the websocket and the SPA,
+# with a persistent disk for the SQLite file.
+#
+#   1. Push this repo to GitHub
+#   2. Render dashboard -> New -> Blueprint -> pick the repo
+#   3. Wait for the build; the printed URL is the live app
+#
+# Note: the free instance type sleeps when idle and has no persistent disk.
+# Use the `starter` plan below if you want the demo data to survive restarts.
+
+services:
+  - type: web
+    name: live-crm
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: live-crm-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        value: file:/data/live-crm.db
+      - key: JWT_SECRET
+        generateValue: true
+      # Same-origin deployment: the SPA is served by this service, so CORS only
+      # needs to allow the service's own URL.
+      - key: CORS_ORIGIN
+        fromService:
+          type: web
+          name: live-crm
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: FOLLOW_UP_DELAY_MS
+        value: "60000"
+      - key: SCHEDULER_ENABLED
+        value: "true"

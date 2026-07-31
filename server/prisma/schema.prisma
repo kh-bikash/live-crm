@@ -1,0 +1,157 @@
+// Live CRM — data model
+//
+// Provider is SQLite so a reviewer can clone + run with zero infrastructure.
+// Nothing in the app code is SQLite-specific; switching to Postgres is a
+// one-line provider change (see README > Switching to Postgres).
+//
+// Note: SQLite on Prisma does not support native enums or Json columns, so
+// enum-like columns are Strings validated at the edge with zod (src/constants.js
+// holds the single source of truth) and job payloads are JSON strings.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Application user. `role` is the *global* role (ADMIN | MEMBER) and controls
+/// who may create records and hand out assignments. Per-record permissions come
+/// from the Assignment table instead.
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("MEMBER") // ADMIN | MEMBER
+  title        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  assignments      Assignment[]   @relation("AssignmentAssignee")
+  assignmentsMade  Assignment[]   @relation("AssignmentAssigner")
+  notifications    Notification[] @relation("NotificationRecipient")
+  notificationsFrom Notification[] @relation("NotificationActor")
+  companiesCreated Company[]      @relation("CompanyCreator")
+  contactsCreated  Contact[]      @relation("ContactCreator")
+
+  @@index([role])
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  domain      String?
+  industry    String?
+  status      String   @default("PROSPECT") // PROSPECT | ACTIVE | CHURNED
+  annualValue Int      @default(0) // stored in whole currency units
+  notes       String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy   User?        @relation("CompanyCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  contacts    Contact[]
+  assignments Assignment[]
+
+  @@index([name])
+  @@index([status])
+}
+
+model Contact {
+  id          String   @id @default(cuid())
+  firstName   String
+  lastName    String
+  email       String?
+  phone       String?
+  title       String?
+  status      String   @default("LEAD") // LEAD | QUALIFIED | CUSTOMER | INACTIVE
+  companyId   String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company?     @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  createdBy   User?        @relation("ContactCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  assignments Assignment[]
+
+  @@index([companyId])
+  @@index([lastName])
+}
+
+/// Links a User to a Company *or* a Contact with a role.
+///
+/// Modelled as one table with two nullable FKs plus an `entityType`
+/// discriminator. Exactly one of companyId / contactId is set — enforced in
+/// the service layer (SQLite has no partial-index / CHECK support via Prisma).
+/// One table keeps "everything assigned to me" a single indexed query, which is
+/// the hot path for this product.
+model Assignment {
+  id           String   @id @default(cuid())
+  entityType   String // COMPANY | CONTACT
+  role         String // OWNER | ACCOUNT_MANAGER | COLLABORATOR | VIEWER
+  userId       String
+  assignedById String?
+  companyId    String?
+  contactId    String?
+  createdAt    DateTime @default(now())
+
+  user       User     @relation("AssignmentAssignee", fields: [userId], references: [id], onDelete: Cascade)
+  assignedBy User?    @relation("AssignmentAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  company    Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contact    Contact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  // A user holds at most one role per record; re-assigning updates the role.
+  @@unique([userId, companyId])
+  @@unique([userId, contactId])
+  @@index([userId])
+  @@index([companyId])
+  @@index([contactId])
+}
+
+/// Persisted, per-recipient notification. Never broadcast: delivery is scoped
+/// to the `user:<userId>` socket room.
+model Notification {
+  id         String    @id @default(cuid())
+  userId     String // recipient
+  actorId    String? // who caused it (null for system/background jobs)
+  type       String // ASSIGNMENT_CREATED | ASSIGNMENT_ROLE_CHANGED | ASSIGNMENT_REMOVED | FOLLOW_UP_REMINDER | DIGEST
+  title      String
+  body       String
+  entityType String? // COMPANY | CONTACT
+  entityId   String?
+  link       String? // client-side route to open on click
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  user  User  @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  // Drives the unread badge and the "unread first" list.
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+/// Durable job queue (transactional-outbox style).
+///
+/// Assignment writes enqueue a Job in the *same transaction* as the assignment
+/// row, so a crash between "assignment saved" and "notification sent" cannot
+/// lose the notification — the worker picks it up on restart. This is also what
+/// keeps notifications out of memory-only land.
+model Job {
+  id          String    @id @default(cuid())
+  type        String // ASSIGNMENT_NOTIFY | FOLLOW_UP_REMINDER | DAILY_DIGEST
+  payload     String // JSON string
+  status      String    @default("PENDING") // PENDING | PROCESSING | DONE | FAILED
+  runAt       DateTime  @default(now())
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  lastError   String?
+  lockedAt    DateTime?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, runAt])
+}
