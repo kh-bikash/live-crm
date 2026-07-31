@@ -1,32 +1,33 @@
 # Live CRM — CRM with a live notification system
 
-A small CRM where an admin manages **companies** and **contacts**, assigns them to
-teammates with a **role**, and the assigned user receives an **instant notification** —
-persisted in the database so it survives refreshes, reconnects and server restarts.
+A small CRM where an admin manages **companies** and **contacts**, assigns them to people
+on the team with a **role**, and the assigned user gets an **instant notification**. Every
+notification is saved in the database, so it's still there after a refresh, a reconnect, or
+a server restart.
 
-Built for the *Live CRM Notification System* internship assignment.
+This is my submission for the *Live CRM Notification System* internship assignment.
 
-**Runs locally with three commands. No Docker, no Redis, no cloud database required.**
+**You can run the whole thing with three commands. No Docker, no Redis, no database server to install.**
 
 ```bash
 npm install && npm run setup
 npm run dev
-# → open http://localhost:5173
+# then open http://localhost:5173
 ```
 
 ---
 
 ## Table of contents
 
-1. [What this does](#1-what-this-does)
+1. [What it does](#1-what-it-does)
 2. [Requirements checklist](#2-requirements-checklist)
-3. [Run it locally — step by step](#3-run-it-locally--step-by-step)
-4. [Test live notifications — step by step](#4-test-live-notifications--step-by-step)
-5. [One-command automated verification](#5-one-command-automated-verification)
+3. [Running it locally, step by step](#3-running-it-locally-step-by-step)
+4. [Testing live notifications, step by step](#4-testing-live-notifications-step-by-step)
+5. [Automated check (one command)](#5-automated-check-one-command)
 6. [Architecture](#6-architecture)
 7. [Database design](#7-database-design)
-8. [How live notifications work](#8-how-live-notifications-work)
-9. [Background process](#9-background-process)
+8. [How the live notifications work](#8-how-the-live-notifications-work)
+9. [The background process](#9-the-background-process)
 10. [API reference](#10-api-reference)
 11. [Assumptions and trade-offs](#11-assumptions-and-trade-offs)
 12. [Deployment](#12-deployment)
@@ -35,64 +36,65 @@ npm run dev
 
 ---
 
-## 1. What this does
+## 1. What it does
 
 | | |
 | --- | --- |
-| **Manage companies** | Create, list, filter, view. Status, industry, annual value, notes. |
-| **Manage contacts** | Create, list, filter, view. Each contact can belong to a company. |
+| **Companies** | Create, list, filter, view. Status, industry, annual value, notes. |
+| **Contacts** | Create, list, filter, view. A contact can belong to a company. |
 | **Role-based assignments** | Assign any user to a company *or* a contact as `OWNER`, `ACCOUNT_MANAGER`, `COLLABORATOR` or `VIEWER`. |
-| **Live notifications** | The assigned user sees a toast + bell badge within ~1 second, no refresh. |
-| **Stored notifications** | Every notification is a database row. Unread list, mark-as-read, full history page. |
-| **Correct-user delivery** | Delivered to a private per-user socket room. Other users receive nothing. |
-| **Background process** | A durable job queue plus a scheduled sweep create notifications on their own. |
+| **Live notifications** | The assigned user sees a toast and a bell badge in about a second, without refreshing. |
+| **Saved notifications** | Every notification is a row in the database. Unread list, mark as read, full history page. |
+| **Only the right user gets it** | Sent to a private per-user socket room. Nobody else receives it. |
+| **Background process** | A durable job queue plus a scheduled sweep that create notifications on their own. |
 
-**Stack:** Node + Express + Socket.IO + Prisma + SQLite (backend) · React + Vite + Tailwind (frontend) · JWT auth.
+**Stack:** Node + Express + Socket.IO + Prisma + SQLite on the backend, React + Vite + Tailwind on the frontend, JWT for auth.
 
 ---
 
 ## 2. Requirements checklist
 
-Every requirement from the brief, and exactly where it lives in the code.
+Everything the brief asked for, and where I implemented it.
 
 | Requirement | Status | Where |
 | --- | --- | --- |
-| Companies can be created and managed | Done | [`routes/companies.js`](server/src/routes/companies.js) · UI: [`pages/Companies.jsx`](web/src/pages/Companies.jsx) |
-| Contacts can be created and managed | Done | [`routes/contacts.js`](server/src/routes/contacts.js) · UI: [`pages/Contacts.jsx`](web/src/pages/Contacts.jsx) |
+| Companies can be created and managed | Done | [`routes/companies.js`](server/src/routes/companies.js), UI in [`pages/Companies.jsx`](web/src/pages/Companies.jsx) |
+| Contacts can be created and managed | Done | [`routes/contacts.js`](server/src/routes/contacts.js), UI in [`pages/Contacts.jsx`](web/src/pages/Contacts.jsx) |
 | Contacts can be related to companies | Done | `Contact.companyId` → `Company` in [`schema.prisma`](server/prisma/schema.prisma) |
-| Users assigned to companies/contacts **with a role** | Done | `Assignment` model · [`routes/assignments.js`](server/src/routes/assignments.js) |
-| Admin assigns → assigned user gets a **live** notification | Done | [`realtime.js`](server/src/realtime.js) · [`queue/handlers.js`](server/src/queue/handlers.js) |
-| Notifications **stored** in the database | Done | `Notification` model · written *before* the socket emit |
-| Users can see **unread** notifications | Done | `GET /api/notifications?status=unread` · bell badge + Unread filter |
-| Users can **mark as read** | Done | `PATCH /api/notifications/:id/read` · `POST /api/notifications/read-all` |
-| A **background process** creates notifications | Done | [`queue/worker.js`](server/src/queue/worker.js) + [`jobs/scheduler.js`](server/src/jobs/scheduler.js) |
-| ❌ Do **not** broadcast to all users | Respected | Zero `io.emit` in the codebase — only `emitToUser()` → room `user:<id>` |
-| ❌ Do **not** keep notifications only in memory | Respected | Persisted first; the socket is an accelerator, not the source of truth |
-| ❌ Do **not** hardcode the whole flow | Respected | Generic CRUD + a generic queue; any user/record/role combination works |
+| Users assigned to companies/contacts **with a role** | Done | `Assignment` model, [`routes/assignments.js`](server/src/routes/assignments.js) |
+| Admin assigns, assigned user gets a **live** notification | Done | [`realtime.js`](server/src/realtime.js), [`queue/handlers.js`](server/src/queue/handlers.js) |
+| Notifications **saved** in the database | Done | `Notification` model, written before the socket emit |
+| Users can see **unread** notifications | Done | `GET /api/notifications?status=unread`, bell badge and Unread filter |
+| Users can **mark as read** | Done | `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all` |
+| A **background process** creates notifications | Done | [`queue/worker.js`](server/src/queue/worker.js) and [`jobs/scheduler.js`](server/src/jobs/scheduler.js) |
+| Don't broadcast to all users | Yes | There is no `io.emit` in the codebase. Everything goes through `emitToUser()` into room `user:<id>` |
+| Don't keep notifications only in memory | Yes | The row is written first, the socket push happens after |
+| Don't hardcode the whole flow | Yes | Generic CRUD and a generic queue. Any user, record and role combination works |
 | Database setup / migrations | Done | `npm run setup` runs `prisma db push` |
-| Seed data | Done | [`prisma/seed.js`](server/prisma/seed.js) — 4 users, 5 companies, 6 contacts, 5 assignments |
-| README with setup + test steps | Done | This file, sections 3 and 4 |
+| Seed data | Done | [`prisma/seed.js`](server/prisma/seed.js), 4 users, 5 companies, 6 contacts, 5 assignments |
+| README with setup and test steps | Done | Sections 3 and 4 below |
 | Assumptions and architecture | Done | Sections 6 and 11 |
-| Live deployed URL | **Not deployed** | Reason + full deploy config in [section 12](#12-deployment) |
+| Live deployed URL | **Not deployed** | My reason and the full deploy config are in [section 12](#12-deployment) |
 
 ---
 
-## 3. Run it locally — step by step
+## 3. Running it locally, step by step
 
-### Prerequisites
+### What you need
 
-- **Node.js 20 or newer** (developed on Node 24). Check with `node -v`.
-- **npm** (ships with Node). Check with `npm -v`.
-- That's it. No database server, no Docker, no Redis.
+- **Node.js 20 or newer** (I built this on Node 24). Check with `node -v`.
+- **npm**, which comes with Node. Check with `npm -v`.
 
-### Step 1 — Get the code
+Nothing else. No database server, no Docker, no Redis.
+
+### Step 1: get the code
 
 ```bash
 git clone https://github.com/kh-bikash/live-crm.git
 cd live-crm
 ```
 
-### Step 2 — Create the server environment file
+### Step 2: create the server env file
 
 **macOS / Linux:**
 ```bash
@@ -104,9 +106,9 @@ cp server/.env.example server/.env
 Copy-Item server\.env.example server\.env
 ```
 
-The defaults work as-is for local development — no editing needed.
+The defaults are fine for local development, you don't need to edit anything.
 
-### Step 3 — Install everything and set up the database
+### Step 3: install and set up the database
 
 ```bash
 npm install
@@ -114,11 +116,11 @@ npm run setup
 ```
 
 `npm run setup` does three things:
-1. installs the backend dependencies (`server/`),
-2. installs the frontend dependencies (`web/`),
-3. creates the SQLite database from the Prisma schema and **seeds the demo data**.
+1. installs the backend dependencies in `server/`
+2. installs the frontend dependencies in `web/`
+3. creates the SQLite database from the Prisma schema and **loads the seed data**
 
-You should see this at the end:
+At the end you should see this:
 
 ```
 Seeded 4 users, 5 companies, 6 contacts, 5 assignments.
@@ -130,13 +132,13 @@ Sign in with any of these — password: password123
   MEMBER sofia@livecrm.test  (Sofia Marchetti)
 ```
 
-### Step 4 — Start the app
+### Step 4: start it
 
 ```bash
 npm run dev
 ```
 
-This starts both processes together:
+This runs the backend and the frontend together:
 
 ```
 [api] [api]  http://localhost:4000
@@ -146,178 +148,179 @@ This starts both processes together:
 [web]   ➜  Local:   http://localhost:5173/
 ```
 
-### Step 5 — Open the app and sign in
+### Step 5: open it and log in
 
 Go to **http://localhost:5173**
 
-| Email | Password | Role | Can do |
+| Email | Password | Role | What they can do |
 | --- | --- | --- | --- |
-| `admin@livecrm.test` | `password123` | **Admin** | Create records, assign/unassign, see everything, view the job queue |
-| `daniel@livecrm.test` | `password123` | Member | See and work only their assigned records |
+| `admin@livecrm.test` | `password123` | **Admin** | Create records, assign and unassign, see everything, view the job queue |
+| `daniel@livecrm.test` | `password123` | Member | Only sees the records assigned to him |
 | `mei@livecrm.test` | `password123` | Member | Same |
 | `sofia@livecrm.test` | `password123` | Member | Same |
 
-The login page has one-click buttons for each account, so you don't need to type them.
+The login page has a button for each account, so you don't have to type them out.
 
-> **Now go to [section 4](#4-test-live-notifications--step-by-step) to test the live notification flow.**
+> **Next, go to [section 4](#4-testing-live-notifications-step-by-step) to test the live notification flow.**
 
-### Other useful commands
+### Other commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start API (:4000) and web (:5173) together |
-| `npm run dev:server` | Start the API only |
-| `npm run dev:web` | Start the frontend only |
-| `npm run db:reset` | Wipe and re-seed the database |
+| `npm run dev` | Start the API (:4000) and the web app (:5173) together |
+| `npm run dev:server` | Just the API |
+| `npm run dev:web` | Just the frontend |
+| `npm run db:reset` | Wipe and reload the seed data |
 | `npm run build` | Production build of the frontend |
-| `node server/scripts/demo.js` | Automated end-to-end test of the whole flow ([section 5](#5-one-command-automated-verification)) |
+| `node server/scripts/demo.js` | Automated end-to-end test of the whole flow, see [section 5](#5-automated-check-one-command) |
 
 ---
 
-## 4. Test live notifications — step by step
+## 4. Testing live notifications, step by step
 
-This is the demo flow from the brief. **You need two browser windows signed in as two
+This is the demo flow from the brief. **You need two browser windows logged in as two
 different users at the same time.**
 
-### Setup: open two sessions
+### Setting up two sessions
 
-The auth token lives in `localStorage`, so two normal tabs share one session. Use:
+The auth token is kept in `localStorage`, so two normal tabs would share one login. Use:
 
-- **Window A** — a normal browser window → sign in as **`admin@livecrm.test`**
-- **Window B** — an **incognito / private** window → sign in as **`daniel@livecrm.test`**
+- **Window A**: a normal window, log in as **`admin@livecrm.test`**
+- **Window B**: an **incognito / private** window, log in as **`daniel@livecrm.test`**
 
-Put them side by side so you can watch both at once.
+Put them side by side so you can watch both.
 
-*(Two different browsers — e.g. Chrome + Firefox — work equally well.)*
+*(Two different browsers, like Chrome and Firefox, work just as well.)*
 
-Confirm both are live: each window's header shows a green dot labelled **Live** in the
-top-right. That means the websocket is connected.
+Check that both are connected: each window shows a green dot labelled **Live** in the
+top-right. That means the websocket is up.
 
 ---
 
-### Step 1 — Admin creates a company
+### Step 1: admin creates a company
 
 **In Window A (admin):**
 
 1. Click **Companies** in the left sidebar.
 2. Click **+ New company**.
-3. Enter the name **`Acme Corp`**. (Domain, industry, status and value are optional.)
+3. Type the name **`Acme Corp`**. Domain, industry, status and value are optional.
 4. Click **Create company**.
 
-`Acme Corp` now appears in the table with **Unassigned** in the *Assigned team* column.
+`Acme Corp` shows up in the table with **Unassigned** in the *Assigned team* column.
 
 ---
 
-### Step 2 — Admin assigns it to a user with a role
+### Step 2: admin assigns it to a user with a role
 
 **In Window A (admin):**
 
-1. Click **Acme Corp** in the table to open its detail page.
-2. On the right you'll see the **Assigned team** panel.
-3. In **Assign to**, select **Daniel Okafor**.
-4. In **Role**, select **Owner**.
+1. Click **Acme Corp** in the table to open it.
+2. On the right there's an **Assigned team** panel.
+3. Under **Assign to**, pick **Daniel Okafor**.
+4. Under **Role**, pick **Owner**.
 5. Click **Assign**.
 
 ---
 
-### Step 3 — The assigned user receives a LIVE notification ⚡
+### Step 3: the assigned user gets a LIVE notification
 
-**Look at Window B (Daniel) — do not refresh it.**
+**Now look at Window B (Daniel). Don't refresh it.**
 
-Within about one second you will see:
+Within about a second you'll see:
 
-- A **toast appears in the bottom-right corner**:
+- A **toast in the bottom-right corner**:
   > **You have been assigned to Acme Corp**
   > Ava Reyes assigned you to Acme Corp as Owner.
-- The **bell icon** in the top-right gains a **blue unread badge**.
+- The **bell icon** at the top-right gets a **blue unread badge**.
 - The **Notifications** item in the sidebar shows an unread count.
 
-This is the core requirement: the notification arrived with **no page refresh and no polling**.
+That's the main requirement: it arrived with no page refresh and no polling.
 
-> **Verify other users do NOT receive it.** Open a third window (another private window
-> or a second browser), sign in as **`mei@livecrm.test`**, and repeat step 2 with a
-> different company. Mei receives a notification only when *she* is the assignee —
-> Daniel's notifications never reach her. Notifications go to a private per-user socket
-> room; nothing is ever broadcast.
+> **To check that other users don't get it:** open a third window (another private window,
+> or a different browser), log in as **`mei@livecrm.test`**, and do step 2 again with a
+> different company. Mei only ever gets a notification when *she* is the one being
+> assigned. Daniel's notifications never reach her, because each notification goes into a
+> private per-user socket room instead of being broadcast.
 
 ---
 
-### Step 4 — The notification is visible in the notification list
+### Step 4: the notification shows up in the list
 
 **In Window B (Daniel):**
 
-1. Click the **bell icon** in the top-right → the dropdown shows the notification,
+1. Click the **bell icon** at the top-right. The dropdown shows the notification,
    highlighted as unread with a coloured dot.
-2. Click **Notifications** in the sidebar for the full page, with **All / Unread / Read** filters.
-3. Click **My book** in the sidebar → **Acme Corp** is now listed as a record he owns.
+2. Click **Notifications** in the sidebar for the full page, which has **All / Unread /
+   Read** filters.
+3. Click **My book** in the sidebar. **Acme Corp** is now listed as a record he owns.
 
-**Proof it is stored in the database, not just in memory:**
-**press F5 to reload the page.** The notification is still there, still unread. You can
-also stop the server (`Ctrl+C`), restart it with `npm run dev`, and reload — it persists.
+**To prove it's in the database and not just in memory: press F5 and reload the page.**
+The notification is still there and still unread. You can also stop the server with
+`Ctrl+C`, start it again with `npm run dev`, reload, and it's still there.
 
 ---
 
-### Step 5 — The user marks the notification as read
+### Step 5: the user marks it as read
 
 **In Window B (Daniel):**
 
-1. On the **Notifications** page, hover the notification and click **Mark read**
-   *(or click the bell and use **Mark all read**)*.
-2. The unread badge clears and the row loses its highlight.
-3. Switch to the **Read** filter — the notification is there.
-4. Reload the page — it is still marked read.
+1. On the **Notifications** page, hover over the notification and click **Mark read**.
+   (Or open the bell and click **Mark all read**.)
+2. The unread badge clears and the row stops being highlighted.
+3. Switch to the **Read** filter, and it's there.
+4. Reload the page. It's still marked read.
 
-*Clicking a notification also marks it read and navigates you to the record it refers to.*
+Clicking a notification also marks it read and takes you to the record it's about.
 
 ---
 
-### Step 6 — A background process creates another notification
+### Step 6: a background process creates another notification
 
-There are **two** background flows. Both are real background work — no shortcuts.
+There are **two** background flows here, and both are real background work.
 
-#### 6a. On demand (instant, for the demo)
+#### 6a. On demand, instantly
 
 **In Window A (admin):**
 
-1. Click **Background jobs** in the sidebar (admin-only).
-2. Under *Trigger a background flow*, select **Daniel Okafor**.
+1. Click **Background jobs** in the sidebar. This page is admin-only.
+2. Under *Trigger a background flow*, pick **Daniel Okafor**.
 3. Click **Queue digest job**.
 
-**Look at Window B** — a second notification arrives live:
+**Look at Window B.** A second notification arrives live:
 
 > **Your portfolio summary**
 > You are assigned to 1 company and 0 contacts.
 
-Note the author line reads **System**, not a person's name — it was created by the
-background worker (`actorId = null`), not by a user action.
+Notice the author line says **System** instead of a person's name. That's because the
+background worker created it (`actorId` is `null`), not a user action.
 
-Back in Window A, the **Recent jobs** table now shows a `Daily Digest` job that moved
-`PENDING → PROCESSING → DONE`, with its payload and attempt count.
+Back in Window A, the **Recent jobs** table now shows a `Daily Digest` job that went
+`PENDING → PROCESSING → DONE`, along with its payload and attempt count.
 
-#### 6b. Automatic (no clicking at all)
+#### 6b. Automatically, without clicking anything
 
-**Wait ~60 seconds after step 2** without touching anything.
+**Wait about 60 seconds after step 2** and don't touch anything.
 
-A third notification arrives in Window B on its own:
+A third notification shows up in Window B on its own:
 
 > **Follow up on Acme Corp**
 > You are the Owner for Acme Corp. Log an update or schedule the next touchpoint.
 
-When the assignment was created, it automatically queued a **delayed follow-up job**.
-Sixty seconds later the worker picked it up and delivered it. Nobody triggered this.
+When the assignment was created it automatically queued a **delayed follow-up job**. A
+minute later the worker picked it up and delivered it. Nothing triggered this manually.
 
-*(The delay is 60s so it's watchable in a demo. Production would use hours or days —
-configure with `FOLLOW_UP_DELAY_MS` in `server/.env`.)*
+I set the delay to 60 seconds so it's actually watchable during a demo. In production
+you'd want hours or days, which is the `FOLLOW_UP_DELAY_MS` setting in `server/.env`.
 
-There is also a **scheduled sweep** that runs every 2 minutes looking for assignments
-that have gone quiet. Click **Run follow-up sweep** on the Background jobs page to run
-it immediately instead of waiting.
+There's also a **scheduled sweep** that runs every 2 minutes looking for assignments that
+have gone quiet. If you don't want to wait for it, click **Run follow-up sweep** on the
+Background jobs page.
 
 ---
 
-### Quick recap of what you just proved
+### What you just covered
 
-| Demo requirement | Where |
+| Demo requirement from the brief | Step |
 | --- | --- |
 | 1. Admin creates or selects a company/contact | Step 1 |
 | 2. Admin assigns it to a user with a role | Step 2 |
@@ -325,21 +328,22 @@ it immediately instead of waiting.
 | 4. The notification is visible in the notification list | Step 4 |
 | 5. The user can mark the notification as read | Step 5 |
 | 6. A background process creates another notification | Step 6 |
-| Other users do **not** receive it | Step 3, callout |
-| Notifications are **not** in-memory only | Step 4, reload test |
+| Other users don't receive it | Step 3, the callout |
+| Notifications aren't in-memory only | Step 4, the reload test |
 
 ---
 
-## 5. One-command automated verification
+## 5. Automated check (one command)
 
-Don't want to click through it? With the app running, open a **second terminal**:
+If you'd rather not click through it, start the app and open a **second terminal**:
 
 ```bash
 node server/scripts/demo.js
 ```
 
-It signs in as three users, opens two real websockets, and asserts every requirement —
-including the negative one. It exits non-zero if anything fails, so it doubles as a smoke test.
+It logs in as three users, opens two real websockets, and checks every requirement,
+including the negative one. It exits with a non-zero code if anything fails, so I also
+used it as a smoke test while building.
 
 ```
 Live CRM — end-to-end notification demo
@@ -391,7 +395,7 @@ Live CRM — end-to-end notification demo
 All checks passed.
 ```
 
-Point it at any deployment:
+You can point it at any deployment:
 
 ```bash
 API_URL=https://your-deployment.example.com node server/scripts/demo.js
@@ -426,35 +430,35 @@ API_URL=https://your-deployment.example.com node server/scripts/demo.js
                                  │                             │
                         ┌────────┴──────────┐        ┌─────────▼──────────┐
                         │  Scheduler sweep  │        │  Notification row  │
-                        │  (stale accounts) │        │  (persisted FIRST) │
+                        │  (stale accounts) │        │  (written FIRST)   │
                         └───────────────────┘        └────────────────────┘
 ```
 
-**The flow when an admin clicks Assign:**
+**What happens when the admin clicks Assign:**
 
-1. `POST /api/assignments` validates the request and checks the caller is an admin.
-2. In **one transaction**: insert the `Assignment` row **and** insert a `Job` row.
-3. Respond `201` to the admin immediately, and nudge the worker.
+1. `POST /api/assignments` validates the request and checks that the caller is an admin.
+2. In **one transaction**, it inserts the `Assignment` row **and** a `Job` row.
+3. It responds `201` to the admin right away and nudges the worker.
 4. The worker claims the job, builds the message, and **writes the `Notification` row**.
-5. Only then does it emit `notification:new` to the room `user:<assigneeId>`.
-6. The assignee's browser shows a toast and increments the bell badge.
+5. Then it emits `notification:new` into the room `user:<assigneeId>`.
+6. The assignee's browser shows the toast and bumps the bell badge.
 
-**Why each technology:**
+**Why I picked each piece:**
 
-| Layer | Choice | Why |
+| Layer | Choice | Reason |
 | --- | --- | --- |
-| API | Express 4 | Small, boring, readable. |
-| Real-time | Socket.IO | Rooms give per-user delivery for free, and it falls back to long-polling behind proxies that block websockets. |
-| Database | SQLite via Prisma | Reviewer runs `npm run setup` and it works — no container, no connection string. Prisma keeps the schema declarative and readable. |
-| Queue | A `Job` table + polling worker | Durable and transactional without adding Redis. See [section 9](#9-background-process). |
-| Frontend | React + Vite + Tailwind + React Router | Fast dev loop; Tailwind keeps the UI restrained and consistent. |
-| Auth | JWT (HS256) + bcrypt | One token works for both REST and the websocket handshake. |
+| API | Express 4 | Small and boring, easy to read. |
+| Real-time | Socket.IO | Rooms give you per-user delivery for free, and it falls back to long-polling behind proxies that block websockets. |
+| Database | SQLite through Prisma | You run `npm run setup` and it works. No container, no connection string to configure. Prisma keeps the schema declarative and readable. |
+| Queue | A `Job` table plus a polling worker | Durable and transactional without pulling in Redis. More on this in [section 9](#9-the-background-process). |
+| Frontend | React + Vite + Tailwind + React Router | Quick dev loop, and Tailwind keeps the UI plain and consistent. |
+| Auth | JWT (HS256) with bcrypt hashes | One token works for both the REST calls and the websocket handshake. |
 
 ---
 
 ## 7. Database design
 
-Six tables. Fully commented in [`server/prisma/schema.prisma`](server/prisma/schema.prisma).
+Six tables. They're fully commented in [`server/prisma/schema.prisma`](server/prisma/schema.prisma).
 
 ```
                  ┌──────────────┐
@@ -498,92 +502,97 @@ Six tables. Fully commented in [`server/prisma/schema.prisma`](server/prisma/sch
         └─────────────────────────────────────┘
 ```
 
-### Table by table
+### Going table by table
 
-**`User`** — `role` is the *global* role: `ADMIN` or `MEMBER`. It controls who can create
-records and hand out assignments. Per-record permissions come from `Assignment`, kept
-separate so a richer permission model has somewhere to grow.
+**`User`** — `role` here is the *global* role, either `ADMIN` or `MEMBER`. It decides who
+can create records and hand out assignments. The per-record permission is a separate thing
+and lives in `Assignment`, so there's room to grow into a richer permission model later.
 
 **`Company`** — the account. Has many contacts and many assignments.
 
 **`Contact`** — a person. `companyId` is **nullable**, so a contact can exist without a
-company. Deleting a company sets it to `NULL` rather than deleting the person.
+company. Deleting a company sets it to `NULL` instead of deleting the person along with it.
 
-**`Assignment`** — the join between a user and a record, carrying a role.
+**`Assignment`** — links a user to a record and carries the role.
 
-Modelled as **one table with two nullable foreign keys** (`companyId`, `contactId`) plus an
-`entityType` discriminator, rather than two separate `CompanyAssignment` /
-`ContactAssignment` tables:
+I modelled this as **one table with two nullable foreign keys** (`companyId`, `contactId`)
+plus an `entityType` column to say which one is in use, instead of two separate
+`CompanyAssignment` and `ContactAssignment` tables. My reasoning:
 
-- **For it:** "everything assigned to me" — the hot query for this product — is a single
-  indexed read on `userId`. Notification and permission logic is written once, not twice.
-- **Against it:** the database cannot enforce "exactly one FK is set". That invariant is
-  enforced in the service layer. This is the honest trade-off of the design.
-- `@@unique([userId, companyId])` and `@@unique([userId, contactId])` mean a user holds at
-  most **one role per record**. Re-assigning someone **updates** their role and notifies
-  them of the change, instead of erroring or creating a duplicate.
+- **In favour:** "everything assigned to me", which is the query this product runs most
+  often, becomes a single indexed read on `userId`. And the notification and permission
+  logic only has to be written once instead of twice.
+- **Against:** the database can't enforce "exactly one of the two FKs is set". I enforce
+  that in the service layer instead. That's the real downside of this design and I'd rather
+  say it plainly than pretend it isn't there.
+- `@@unique([userId, companyId])` and `@@unique([userId, contactId])` mean a user can hold
+  at most **one role per record**. If you assign someone who's already on the record, it
+  **updates** their role and tells them about the change, instead of erroring out or
+  creating a duplicate row.
 
-**`Notification`** — one row per recipient. Deliberately **denormalised**: `title`, `body`
-and `link` are written at creation time rather than derived on read. The list renders from
-a single query, and history stays truthful even after the underlying record is renamed or
-deleted. Indexed on `[userId, readAt]` for the unread badge and `[userId, createdAt]` for
-the list. `readAt` is `NULL` for unread, a timestamp once read.
+**`Notification`** — one row per recipient. I deliberately denormalised it: `title`, `body`
+and `link` are written when it's created rather than being computed on read. That way the
+list renders from one query, and old notifications still say the right thing even if the
+company gets renamed or deleted later. Indexed on `[userId, readAt]` for the unread badge
+and `[userId, createdAt]` for the list. `readAt` is `NULL` while unread and gets a
+timestamp once read.
 
-**`Job`** — the durable queue. Explained in [section 9](#9-background-process).
+**`Job`** — the durable queue, covered in [section 9](#9-the-background-process).
 
 ---
 
-## 8. How live notifications work
+## 8. How the live notifications work
 
-### Persist first, then push
+### Write the row first, then push
 
 [`createNotification()`](server/src/services/notifications.js) **always writes the database
-row before emitting**. The socket is an accelerator, not the source of truth. If the
-recipient is offline, has the tab closed, or the server restarted mid-flight, the
-notification is waiting for them in `GET /api/notifications`.
+row before it emits anything**. The socket is just there to make it fast. If the recipient
+is offline, has the tab closed, or the server restarted halfway through, the notification
+is still sitting there waiting in `GET /api/notifications`.
 
-### Delivery is per-user, never broadcast
+### Per-user delivery, never a broadcast
 
-On connect, Socket.IO verifies the JWT **in the handshake** — an unauthenticated socket is
-rejected before the connection is accepted. The socket then joins exactly one room:
-`user:<userId>` ([`server/src/realtime.js`](server/src/realtime.js)).
+When a socket connects, Socket.IO checks the JWT **during the handshake**, so an
+unauthenticated socket is rejected before the connection is even accepted. The socket then
+joins exactly one room, `user:<userId>` ([`server/src/realtime.js`](server/src/realtime.js)).
 
-Every emit goes through `emitToUser(userId, event, payload)`, which targets that room.
+Everything that gets sent goes through `emitToUser(userId, event, payload)`, which targets
+that one room.
 
-> **There is no `io.emit` anywhere in this codebase.** A notification is not sent to
-> everyone and filtered on the client — it is never sent to the wrong client in the
-> first place.
+> **There is no `io.emit` anywhere in this project.** I'm not sending notifications to
+> everyone and hiding the wrong ones on the client. They never leave the server for the
+> wrong user in the first place.
 
 ### Socket events
 
-| Event | Payload | Purpose |
+| Event | Payload | What it's for |
 | --- | --- | --- |
 | `notification:new` | `{ notification, unreadCount }` | A new notification for this user |
 | `notification:read` | `{ id, unreadCount }` | Keeps the user's **other tabs** in sync |
-| `notification:read-all` | `{ unreadCount: 0 }` | Same, for mark-all-read |
+| `notification:read-all` | `{ unreadCount: 0 }` | Same thing, for mark-all-read |
 
 ### Read state
 
-Per-notification via the `readAt` timestamp (`NULL` = unread). `PATCH
-/api/notifications/:id/read` scopes its update by `userId`, so a user **cannot** mark
-someone else's notification read even with a guessed ID.
+Tracked per notification with the `readAt` timestamp, where `NULL` means unread. `PATCH
+/api/notifications/:id/read` scopes its update by `userId`, so you **can't** mark someone
+else's notification as read even if you guess their notification ID.
 
-### Reconnection
+### Reconnecting
 
-Handled by Socket.IO's built-in backoff. The header shows a live **Live / Offline**
-indicator, and the client re-fetches the list on mount — anything missed while
-disconnected is already in the database.
+Socket.IO handles this with its built-in backoff. The header has a **Live / Offline**
+indicator so you can see the state, and the client re-fetches the list when it mounts.
+Anything that happened while you were disconnected is already in the database.
 
 ---
 
-## 9. Background process
+## 9. The background process
 
-Two cooperating pieces: a **durable job queue with a worker**, and a **scheduled sweep**.
+Two parts: a **durable job queue with a worker**, and a **scheduled sweep**.
 
-### 9a. Transactional outbox → worker
+### 9a. Transactional outbox, then the worker
 
-Assigning a user does **not** create the notification inline. It writes the assignment and
-a `Job` row **in the same database transaction**:
+Assigning a user doesn't create the notification inline. It writes the assignment and a
+`Job` row **in the same database transaction**:
 
 ```js
 await prisma.$transaction(async (tx) => {
@@ -592,60 +601,62 @@ await prisma.$transaction(async (tx) => {
 });
 ```
 
-**Why bother, when `await createNotification(...)` on the next line is shorter?**
+**Why go to the trouble, when `await createNotification(...)` on the next line is shorter?**
 
-Because that line can fail *after* the assignment has already committed — and then a user
-owns an account that nobody ever told them about. With the outbox, either both rows commit
-or neither does, and a worker that crashes mid-job simply picks the job up again on
-restart. It is the one place in this app where correctness is worth an extra table.
+Because that line can fail *after* the assignment has already been committed, and then
+you've got a user who owns an account that nobody ever told them about. With the outbox
+either both rows commit or neither does, and if the worker crashes mid-job it just picks
+the job up again when it restarts. This is the one spot in the app where I thought the
+extra table was worth it.
 
 **The worker** ([`queue/worker.js`](server/src/queue/worker.js)):
 
-- polls for jobs whose `runAt` is due,
-- **claims** each one with a conditional `updateMany({ where: { id, status: 'PENDING' } })`
-  — a row can only move `PENDING → PROCESSING` once, so two workers can never process the
-  same job twice,
-- runs the handler, then marks the job `DONE`,
-- on failure, **retries with exponential backoff** up to `maxAttempts` (default 5) before
-  parking the job as `FAILED` with its error message,
-- **requeues jobs stuck in `PROCESSING`** by a crash when it boots.
+- polls for jobs whose `runAt` has passed
+- **claims** each one with a conditional `updateMany({ where: { id, status: 'PENDING' } })`,
+  so a row can only move `PENDING → PROCESSING` once and two workers can never pick up the
+  same job
+- runs the handler and marks the job `DONE`
+- if it fails, **retries with exponential backoff** up to `maxAttempts` (5 by default)
+  before parking the job as `FAILED` with the error message on it
+- on boot, **requeues anything stuck in `PROCESSING`** from a previous crash
 
-**Handlers** ([`queue/handlers.js`](server/src/queue/handlers.js)):
+**The handlers** ([`queue/handlers.js`](server/src/queue/handlers.js)):
 
-| Job type | Creates | Triggered by |
+| Job type | What it creates | What triggers it |
 | --- | --- | --- |
-| `ASSIGNMENT_NOTIFY` | *"You have been assigned to Acme Corp"* — and chains a delayed follow-up | Assignment created / role changed |
-| `ASSIGNMENT_REMOVED` | *"You were removed from Acme Corp"* (payload carries a snapshot — the row is already gone) | Unassign |
-| `FOLLOW_UP_REMINDER` | *"Follow up on Acme Corp"* — `actorId` is `null`, i.e. system-generated | Delayed chain + scheduled sweep |
-| `DAILY_DIGEST` | *"You are assigned to 3 companies and 2 contacts"* | Admin button / schedulable |
+| `ASSIGNMENT_NOTIFY` | *"You have been assigned to Acme Corp"*, and queues the delayed follow-up | Assignment created or role changed |
+| `ASSIGNMENT_REMOVED` | *"You were removed from Acme Corp"*. The payload carries a snapshot, since the row is already gone by then | Unassign |
+| `FOLLOW_UP_REMINDER` | *"Follow up on Acme Corp"*, with `actorId` as `null` so it shows as system-generated | The delayed chain and the scheduled sweep |
+| `DAILY_DIGEST` | *"You are assigned to 3 companies and 2 contacts"* | Admin button, or a schedule |
 
-### 9b. Scheduled sweep
+### 9b. The scheduled sweep
 
-[`jobs/scheduler.js`](server/src/jobs/scheduler.js) runs on an interval, finds assignments
-that have gone quiet, and enqueues `FOLLOW_UP_REMINDER` jobs for their assignees.
+[`jobs/scheduler.js`](server/src/jobs/scheduler.js) runs on an interval, looks for
+assignments that have gone quiet, and queues `FOLLOW_UP_REMINDER` jobs for whoever they're
+assigned to.
 
-It is **idempotent**: it skips anyone who already got a reminder for that record inside the
-cooldown window, and skips records that already have a reminder queued. Running it twice
-does not double-notify anybody.
+It's **idempotent**, which mattered to me: it skips anyone who already got a reminder for
+that record inside the cooldown window, and skips records that already have a reminder
+sitting in the queue. Running it twice won't double-notify anyone.
 
-### 9c. Seeing it work
+### 9c. Watching it happen
 
-The **Background jobs** page (admin only) shows queue counts by status, the last 25 jobs
-with their payloads and attempt counts, and two buttons — *Queue digest job* and *Run
-follow-up sweep*. Both **enqueue real jobs processed by the real worker**; neither is a
-shortcut around the queue. They exist so the background flow is demonstrable on demand
-instead of by waiting for a timer.
+The **Background jobs** page (admin only) shows the queue counts by status, the last 25
+jobs with their payloads and attempt counts, and two buttons: *Queue digest job* and *Run
+follow-up sweep*. Both of them **queue real jobs that the real worker picks up**, neither
+one skips the queue. They're there so you can demo the background flow on demand instead of
+sitting around waiting for a timer.
 
-### 9d. Running the worker separately
+### 9d. Running the worker on its own
 
-The worker runs **in-process with the API** so the demo is one command. It only talks to
-the database, so this runs the identical loop as a standalone process:
+The worker runs **in the same process as the API** so the demo stays a single command. It
+only talks to the database though, so this runs the exact same loop separately:
 
 ```bash
 node server/src/worker.js
 ```
 
-Job claiming is atomic, so running both at once is safe.
+Job claiming is atomic, so running both at the same time is safe.
 
 ---
 
@@ -653,7 +664,7 @@ Job claiming is atomic, so running both at once is safe.
 
 Base URL: `http://localhost:4000`
 
-All routes except `POST /api/auth/login` and `GET /api/meta` require the header
+Everything except `POST /api/auth/login` and `GET /api/meta` needs the header
 `Authorization: Bearer <token>`.
 
 | Method | Path | Access | Description |
@@ -662,36 +673,36 @@ All routes except `POST /api/auth/login` and `GET /api/meta` require the header
 | `GET` | `/api/auth/me` | any | Current user |
 | `GET` | `/api/meta` | public | Enum vocabulary (roles, statuses) |
 | `GET` | `/api/users` | any | Directory for the assignment picker |
-| `GET` | `/api/companies` | any | `?q=&status=&mine=true` — scoped to what you may see |
-| `GET` | `/api/companies/:id` | any | Company + its contacts + its assignments |
+| `GET` | `/api/companies` | any | `?q=&status=&mine=true`, scoped to what you're allowed to see |
+| `GET` | `/api/companies/:id` | any | Company with its contacts and assignments |
 | `POST` | `/api/companies` | **admin** | Create |
 | `PATCH` | `/api/companies/:id` | **admin** | Update |
 | `DELETE` | `/api/companies/:id` | **admin** | Delete |
 | `GET` | `/api/contacts` | any | `?q=&companyId=&mine=true` |
-| `GET` | `/api/contacts/:id` | any | Contact + company + assignments |
+| `GET` | `/api/contacts/:id` | any | Contact with company and assignments |
 | `POST` | `/api/contacts` | **admin** | Create |
 | `PATCH` | `/api/contacts/:id` | **admin** | Update |
 | `DELETE` | `/api/contacts/:id` | **admin** | Delete |
 | `GET` | `/api/assignments/mine` | any | Everything assigned to you |
 | `GET` | `/api/assignments` | any | `?entityType=&entityId=&userId=` |
-| `POST` | `/api/assignments` | **admin** | `{ userId, entityType, entityId, role }` → **assigns and queues the notification** |
-| `DELETE` | `/api/assignments/:id` | **admin** | Unassign + notify |
+| `POST` | `/api/assignments` | **admin** | `{ userId, entityType, entityId, role }`, **this is the call that queues the notification** |
+| `DELETE` | `/api/assignments/:id` | **admin** | Unassign and notify |
 | `GET` | `/api/notifications` | own only | `?status=all\|unread\|read&limit=&cursor=` |
 | `GET` | `/api/notifications/unread-count` | own only | `{ unreadCount }` |
 | `PATCH` | `/api/notifications/:id/read` | own only | Mark one as read |
 | `POST` | `/api/notifications/read-all` | own only | Mark all as read |
 | `GET` | `/api/jobs` | **admin** | Queue inspector |
-| `POST` | `/api/jobs/digest` | **admin** | Enqueue a `DAILY_DIGEST` job |
-| `POST` | `/api/jobs/sweep` | **admin** | Run the scheduled sweep immediately |
+| `POST` | `/api/jobs/digest` | **admin** | Queue a `DAILY_DIGEST` job |
+| `POST` | `/api/jobs/sweep` | **admin** | Run the scheduled sweep right now |
 | `GET` | `/api/realtime/status` | any | How many live sockets you currently have |
 | `GET` | `/health` | public | Liveness probe |
 
 ### Full curl walkthrough
 
-Requires [`jq`](https://jqlang.github.io/jq/). Run with the app started.
+Needs [`jq`](https://jqlang.github.io/jq/). Run it with the app started.
 
 ```bash
-# 1. Sign in as the admin and capture the token
+# 1. Log in as the admin and grab the token
 TOKEN=$(curl -s localhost:4000/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@livecrm.test","password":"password123"}' | jq -r .token)
@@ -705,12 +716,12 @@ COMPANY=$(curl -s localhost:4000/api/companies \
 USER=$(curl -s localhost:4000/api/users -H "Authorization: Bearer $TOKEN" \
   | jq -r '.items[] | select(.email=="daniel@livecrm.test") | .id')
 
-# 4. Assign — THIS is the call that triggers the live notification
+# 4. Assign it. THIS is the call that fires the live notification
 curl -s localhost:4000/api/assignments \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "{\"userId\":\"$USER\",\"entityType\":\"COMPANY\",\"entityId\":\"$COMPANY\",\"role\":\"OWNER\"}" | jq
 
-# 5. Read it back as the assignee
+# 5. Read it back as the assigned user
 DTOKEN=$(curl -s localhost:4000/api/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"daniel@livecrm.test","password":"password123"}' | jq -r .token)
 
@@ -723,100 +734,101 @@ curl -s "localhost:4000/api/notifications?status=unread" -H "Authorization: Bear
 curl -s -X PATCH "localhost:4000/api/notifications/$NOTIF/read" \
   -H "Authorization: Bearer $DTOKEN" | jq
 
-# 7. Trigger the background job flow
+# 7. Kick off the background job flow
 curl -s localhost:4000/api/jobs/digest \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "{\"userId\":\"$USER\"}" | jq
 
-# 8. Inspect the queue
+# 8. Look at the queue
 curl -s localhost:4000/api/jobs -H "Authorization: Bearer $TOKEN" | jq .counts
 ```
 
 ### Error format
 
-Consistent across every endpoint:
+Same shape on every endpoint:
 
 ```json
 { "error": "Validation failed", "details": [{ "field": "name", "message": "Name is required" }] }
 ```
 
-`400` validation · `401` not authenticated · `403` not permitted · `404` not found · `409` conflict.
+`400` validation, `401` not logged in, `403` not allowed, `404` not found, `409` conflict.
 
 ---
 
 ## 11. Assumptions and trade-offs
 
-### Assumptions I made
+### What I assumed
 
-1. **Two global roles are enough.** `ADMIN` creates records and hands out assignments;
-   `MEMBER` works the records they are given. Real CRMs have team hierarchies and sharing
-   rules — the brief needs "an admin assigns to a user", so that is what is modelled, with
-   the per-record role kept separate so a richer model has somewhere to grow.
-2. **Members only see what they are assigned to** (plus contacts at their companies). The
-   brief did not require record-level visibility, but a CRM without it feels wrong, and it
-   makes the "correct user" requirement visible in the product rather than only in a socket event.
-3. **Assignment is the notification trigger.** Editing a company does not notify anyone.
-   Assign, role-change and unassign do.
-4. **Re-assigning updates the role** rather than erroring, and notifies the user about the
-   change. Assigning the *exact same* role again is a deliberate no-op that notifies nobody
-   — otherwise a double-click spams the assignee.
-5. **The follow-up delay is 60 seconds** so it is watchable in a demo. Production would be
-   hours or days (`FOLLOW_UP_DELAY_MS`).
-6. **Notification copy is denormalised** at creation time. A notification is a record of
+1. **Two global roles are enough.** `ADMIN` creates records and hands out assignments,
+   `MEMBER` works on what they're given. Real CRMs have team hierarchies and sharing rules,
+   but the brief needs "an admin assigns to a user", so that's what I built. I kept the
+   per-record role separate so there's somewhere to grow.
+2. **Members only see what they're assigned to**, plus the contacts at their companies. The
+   brief didn't ask for record-level visibility, but a CRM without it felt wrong to me, and
+   it makes the "correct user" requirement something you can see in the product rather than
+   only in a socket event.
+3. **Assignment is what triggers a notification.** Editing a company doesn't notify anyone.
+   Assigning, changing a role and unassigning do.
+4. **Re-assigning updates the role** instead of erroring, and tells the user their role
+   changed. Assigning the *same* role again is deliberately a no-op that notifies nobody,
+   otherwise a double-click would spam the person.
+5. **The follow-up delay is 60 seconds** so you can actually watch it during a demo. In
+   production it'd be hours or days (`FOLLOW_UP_DELAY_MS`).
+6. **Notification text is denormalised** at creation time. A notification is a record of
    what was true when it fired, not a live view of the entity.
-7. **Seeded passwords are shared and weak** (`password123`). This is a demo fixture, not a
-   credential model.
+7. **The seeded passwords are shared and weak** (`password123`). They're demo fixtures, not
+   a real credential model.
 
-### Trade-offs I would revisit at scale
+### Trade-offs I'd revisit at scale
 
-| Decision | Why it's right here | What I'd change in production |
+| Decision | Why it works here | What I'd change in production |
 | --- | --- | --- |
-| **SQLite** | Zero setup for the reviewer; no app code depends on it | Postgres — a one-line provider change (see below). SQLite serialises writes and would bottleneck under real concurrency. |
-| **Polling worker (1s)** | Durable and dependency-free. Assignment writes also nudge the worker, so delivery is immediate rather than poll-latency-bound | BullMQ/Redis, or Postgres `LISTEN/NOTIFY`, for push-based dispatch and higher throughput |
-| **Single Socket.IO process** | Rooms are in-process and correct for one node | `@socket.io/redis-adapter` so rooms span instances — the only change needed to run multiple API pods |
-| **Polymorphic `Assignment`** | One indexed query for "my book"; notification logic written once | Keep it, but add a DB-level `CHECK` constraint once on Postgres |
-| **JWT in `localStorage`** | Simple, and works for the websocket handshake without cookie/CORS plumbing | httpOnly refresh cookie + short-lived access token; `localStorage` is readable by XSS |
-| **Notifications fetched in full (50)** | Fine at demo volume; the API already returns a cursor | Wire cursor pagination into the UI, and archive rows older than N months |
-| **No unit tests** | The time went into the end-to-end script, which covers the flows that actually matter here | Vitest around the queue (claim/retry semantics) and the access-scope helpers |
+| **SQLite** | Zero setup for whoever's reviewing this, and no app code depends on it | Postgres, which is a one-line provider change (below). SQLite serialises writes and would become a bottleneck under real concurrency. |
+| **Polling worker at 1s** | Durable with no extra dependency. Assignment writes also nudge the worker, so delivery isn't actually limited by the poll interval | BullMQ with Redis, or Postgres `LISTEN/NOTIFY`, for push-based dispatch and better throughput |
+| **One Socket.IO process** | Rooms are in-process, which is correct for a single node | `@socket.io/redis-adapter` so rooms work across instances. That's the only change needed to run more than one API pod. |
+| **Polymorphic `Assignment`** | One indexed query for "my book", and the notification logic is written once | I'd keep it, but add a database-level `CHECK` constraint once it's on Postgres |
+| **JWT in `localStorage`** | Simple, and it works for the websocket handshake without cookie and CORS plumbing | httpOnly refresh cookie with a short-lived access token. `localStorage` can be read by XSS. |
+| **Fetching all 50 notifications** | Fine at demo volume, and the API already returns a cursor | Wire the cursor pagination into the UI, and archive rows older than a few months |
+| **No unit tests** | I put the time into the end-to-end script instead, since it covers the flows that actually matter here | Vitest around the queue (the claim and retry logic) and the access-scope helpers |
 
-**Explicitly out of scope:** sign-up, password reset, email/push delivery channels,
-notification preferences, activity timeline, deal/pipeline objects, audit log, i18n.
+**Things I deliberately left out:** sign-up, password reset, email and push channels,
+notification preferences, activity timeline, deals/pipeline, audit log, i18n.
 
 ### Switching to Postgres
 
-1. `server/prisma/schema.prisma` → `provider = "postgresql"`
+1. In `server/prisma/schema.prisma`, set `provider = "postgresql"`
 2. `DATABASE_URL="postgresql://user:pass@host:5432/livecrm"`
 3. `npx prisma db push && npm run db:seed`
 
-No application code changes — the `String` enum columns and JSON-string job payload work
-as-is, and can be tightened to native enums / `Json` afterwards.
+No application code changes needed. The `String` enum columns and the JSON-string job
+payload work as they are, and can be tightened into native enums and `Json` afterwards.
 
 ---
 
 ## 12. Deployment
 
-### Why there is no live URL
+### Why there's no live URL
 
-I have **not** deployed a public instance. I did not have a cloud account or deploy
-credentials available for this project, and I would rather not stand one up under an
-account that isn't mine.
+I haven't deployed a public instance. I didn't have a cloud account or deploy credentials
+available for this, and I didn't want to stand one up under an account that isn't mine.
 
-Everything needed to deploy in a few minutes is committed:
+Everything needed to deploy it in a few minutes is in the repo:
 
-- a working **`Dockerfile`** (single image: SPA + API + worker),
-- a **`render.yaml`** blueprint with a persistent disk,
-- a boot-time seed guard so redeploys never wipe existing data,
+- a working **`Dockerfile`** that builds one image with the SPA, API and worker
+- a **`render.yaml`** blueprint with a persistent disk
+- a boot-time seed guard so redeploys never wipe existing data
 - **`node server/scripts/demo.js`** with `API_URL=…`, which verifies any deployment
-  end-to-end in about ten seconds.
+  end-to-end in about ten seconds
 
-Local setup is three commands ([section 3](#3-run-it-locally--step-by-step)).
+Running it locally is three commands, in [section 3](#3-running-it-locally-step-by-step).
 
-### Single-origin design
+### Single-origin setup
 
-The API serves the built SPA when `web/dist` exists, so the whole product deploys as
-**one service on one origin** — no CORS configuration, and the websocket shares the host.
+The API serves the built frontend whenever `web/dist` exists, so the whole thing deploys as
+**one service on one origin**. That means no CORS config to get wrong, and the websocket
+shares the host.
 
-### Option A — Docker (anywhere)
+### Option A: Docker, anywhere
 
 ```bash
 docker build -t live-crm .
@@ -825,42 +837,43 @@ docker run -p 4000:4000 -v live-crm-data:/data \
 # → http://localhost:4000
 ```
 
-### Option B — Render (blueprint included)
+### Option B: Render (blueprint included)
 
-1. Push this repo to GitHub.
-2. Render dashboard → **New → Blueprint** → select the repo.
-3. Render reads [`render.yaml`](render.yaml) and provisions the service, a 1 GB disk for
-   SQLite at `/data`, a generated `JWT_SECRET`, and a `/health` check.
-4. First boot runs `prisma db push` and seeds demo data **only if the database is empty**.
+1. Push the repo to GitHub.
+2. In the Render dashboard, go to **New → Blueprint** and pick the repo.
+3. Render reads [`render.yaml`](render.yaml) and sets up the service, a 1 GB disk for the
+   SQLite file at `/data`, a generated `JWT_SECRET`, and a `/health` check.
+4. On first boot it runs `prisma db push` and seeds the demo data **only if the database is
+   empty**.
 
-Fly.io, Railway or any VPS work the same way. Two requirements:
+Fly.io, Railway or a plain VPS work the same way. Two things they need:
 
-- a **persistent volume** for the SQLite file, and
-- a platform that **does not terminate websockets**. Render, Fly and Railway all support
-  them; serverless function platforms (Vercel/Netlify functions) do not — which is why the
-  frontend is not split off to one.
+- a **persistent volume** for the SQLite file
+- a platform that **doesn't kill websockets**. Render, Fly and Railway all handle them.
+  Serverless function platforms like Vercel and Netlify functions don't, which is why I
+  didn't split the frontend off onto one.
 
-### Option C — Split deployment (frontend and API on different hosts)
+### Option C: frontend and API on different hosts
 
-1. Deploy the API; set `CORS_ORIGIN` to the frontend's origin.
+1. Deploy the API and set `CORS_ORIGIN` to the frontend's origin.
 2. Build the frontend with `VITE_API_URL=https://your-api.example.com`.
 
 ### Environment variables
 
-| Variable | Default | Purpose |
+| Variable | Default | What it does |
 | --- | --- | --- |
 | `DATABASE_URL` | `file:./dev.db` | Prisma connection string |
 | `PORT` | `4000` | API port |
 | `JWT_SECRET` | dev fallback | **Set this in production** |
 | `JWT_EXPIRES_IN` | `7d` | Token lifetime |
-| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed origins (REST + socket) |
-| `WORKER_POLL_INTERVAL_MS` | `1000` | Queue poll cadence |
-| `FOLLOW_UP_DELAY_MS` | `60000` | Assignment → follow-up reminder delay |
+| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed origins, for both REST and the socket |
+| `WORKER_POLL_INTERVAL_MS` | `1000` | How often the queue is polled |
+| `FOLLOW_UP_DELAY_MS` | `60000` | Delay between an assignment and its follow-up reminder |
 | `SCHEDULER_ENABLED` | `true` | Turn the sweep off |
-| `SCHEDULER_INTERVAL_MS` | `120000` | Sweep cadence |
-| `STALE_ASSIGNMENT_MS` | `300000` | How old an assignment must be to be swept |
+| `SCHEDULER_INTERVAL_MS` | `120000` | How often the sweep runs |
+| `STALE_ASSIGNMENT_MS` | `300000` | How old an assignment has to be before the sweep touches it |
 | `REMINDER_COOLDOWN_MS` | `600000` | Anti-spam window for repeat reminders |
-| `VITE_API_URL` | *(unset)* | Frontend only — set for split deployments |
+| `VITE_API_URL` | *(unset)* | Frontend only, set it for split deployments |
 
 ---
 
@@ -868,14 +881,14 @@ Fly.io, Railway or any VPS work the same way. Two requirements:
 
 | Problem | Fix |
 | --- | --- |
-| `npm run setup` fails at the database step | `server/.env` is missing. Run step 2 of [section 3](#3-run-it-locally--step-by-step). |
-| Port 4000 or 5173 already in use | Change `PORT` in `server/.env`, or stop the other process. On Windows: `Get-Process node \| Stop-Process -Force` |
-| Header shows **Offline**, no live notifications | Make sure the API is running on :4000. Check the terminal for `[ws] socket.io ready`. Restart with `npm run dev`. |
-| Both browser windows are logged in as the same user | They share `localStorage`. Use one normal + one **incognito/private** window, or two different browsers. |
-| No notification arrives on assign | Confirm you are watching the **assignee's** window, not the admin's. The admin does not notify themselves. |
-| Seed data looks wrong / want a clean slate | `npm run db:reset` |
+| `npm run setup` fails at the database step | `server/.env` is missing. Do step 2 in [section 3](#3-running-it-locally-step-by-step). |
+| Port 4000 or 5173 is already in use | Change `PORT` in `server/.env`, or stop the other process. On Windows: `Get-Process node \| Stop-Process -Force` |
+| Header says **Offline** and nothing arrives live | Make sure the API is running on :4000. Look for `[ws] socket.io ready` in the terminal. Restart with `npm run dev`. |
+| Both browser windows are logged in as the same person | They're sharing `localStorage`. Use one normal window and one **incognito/private** window, or two different browsers. |
+| No notification when you assign | Check that you're watching the **assignee's** window, not the admin's. The admin doesn't notify themselves. |
+| Seed data looks off, want a clean slate | `npm run db:reset` |
 | `PrismaClientInitializationError` | Run `npm --prefix server run db:push` to regenerate the client and sync the schema. |
-| Node version errors | This needs **Node 20+**. Check with `node -v`. |
+| Node version errors | You need **Node 20+**. Check with `node -v`. |
 
 ---
 
@@ -884,23 +897,23 @@ Fly.io, Railway or any VPS work the same way. Two requirements:
 ```
 live-crm/
 ├── README.md                   this file
-├── Dockerfile                  single-image build (SPA + API + worker)
-├── render.yaml                 one-click Render blueprint
+├── Dockerfile                  single image: SPA + API + worker
+├── render.yaml                 Render blueprint
 ├── package.json                root scripts: setup, dev, build
 │
 ├── server/                     ─────────── BACKEND ───────────
-│   ├── .env.example            copy to .env before running
+│   ├── .env.example            copy this to .env before running
 │   ├── prisma/
-│   │   ├── schema.prisma       the data model, fully commented
+│   │   ├── schema.prisma       the data model, commented
 │   │   ├── seed.js             demo users, companies, contacts, assignments
-│   │   └── ensure-seed.js      boot-time guard: seeds only an empty DB
-│   ├── scripts/demo.js         end-to-end demo + smoke test
+│   │   └── ensure-seed.js      boot-time guard, only seeds an empty DB
+│   ├── scripts/demo.js         end-to-end demo and smoke test
 │   └── src/
 │       ├── index.js            HTTP + socket + worker + scheduler
 │       ├── worker.js           standalone worker entrypoint
-│       ├── app.js              Express wiring; serves web/dist in production
-│       ├── realtime.js         Socket.IO auth + per-user rooms
-│       ├── constants.js        enum vocabulary (single source of truth)
+│       ├── app.js              Express wiring, serves web/dist in production
+│       ├── realtime.js         Socket.IO auth and per-user rooms
+│       ├── constants.js        the enum vocabulary, single source of truth
 │       ├── config.js           env parsing and defaults
 │       ├── routes/             auth · users · companies · contacts ·
 │       │                       assignments · notifications · ops
@@ -913,7 +926,7 @@ live-crm/
 └── web/                        ─────────── FRONTEND ──────────
     ├── vite.config.js          dev proxy for /api and /socket.io
     └── src/
-        ├── App.jsx             routes + auth guards
+        ├── App.jsx             routes and auth guards
         ├── context/            AuthContext · NotificationContext (the socket)
         ├── components/         AppShell · NotificationBell · AssignPanel · ui
         ├── pages/              Login · Dashboard · Companies · CompanyDetail ·
